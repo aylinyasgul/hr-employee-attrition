@@ -15,6 +15,9 @@ The system outputs a risk score (Low / Medium / High) and probability for each e
 risk tier and probability. Hosted on Streamlit Community Cloud, so it sleeps when idle; if you
 see a "Zzzz" screen, click **Yes, get this app back up!** and give it a minute to wake.
 
+**Live API:** [interactive docs](https://hr-employee-attrition-api.onrender.com/docs) — hosted on Render's free plan, so the
+first request after a quiet period can take about a minute.
+
 The FastAPI service has its own self-contained image: the root `Dockerfile` trains the model from
 the committed data and serves it. `render.yaml` deploys it to Render straight from this repo, so no
 container registry login is needed. CI also builds and pushes an image to GHCR on every push to `main`.

@@ -1,10 +1,8 @@
 services:
   - type: web
-    name: hr-employee-attrition
-    runtime: image
-    image:
-      url: ghcr.io/aylinyasgul/hr-employee-attrition:latest
-    envVars:
-      - key: PORT
-        value: 9696
+    name: hr-employee-attrition-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /health

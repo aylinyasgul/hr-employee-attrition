@@ -15,10 +15,9 @@ The system outputs a risk score (Low / Medium / High) and probability for each e
 risk tier and probability. Hosted on Streamlit Community Cloud, so it sleeps when idle; if you
 see a "Zzzz" screen, click **Yes, get this app back up!** and give it a minute to wake.
 
-The FastAPI service was previously deployed to Render on a free instance that is no longer
-running. The deployment configuration (`render.yaml`, `06-cicd/Dockerfile`, GitHub Actions
-workflows) is kept in the repo, and CI still builds and pushes a current image to GHCR on every
-push to `main`, so the API can be redeployed without code changes.
+The FastAPI service has its own self-contained image: the root `Dockerfile` trains the model from
+the committed data and serves it. `render.yaml` deploys it to Render straight from this repo, so no
+container registry login is needed. CI also builds and pushes an image to GHCR on every push to `main`.
 
 ---
 
@@ -140,7 +139,7 @@ Every push to `main` automatically:
 3. Builds a Docker image
 4. Runs API tests inside the container
 5. Pushes the image to GitHub Container Registry
-6. Render pulls the new image and redeploys
+6. Render rebuilds the API from the root `Dockerfile` (when the service is connected to this repo)
 
 **Workflows:** `.github/workflows/ci-cd.yml` · `.github/workflows/train.yml`
 

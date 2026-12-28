@@ -1,0 +1,35 @@
+name: App check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  streamlit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests
+
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pytest requests
+      - run: docker build -t attrition-api .
+      - name: Start the API and test it
+        run: |
+          docker run -d -p 9696:9696 --name api attrition-api
+          curl -sf --retry 20 --retry-delay 2 --retry-all-errors http://localhost:9696/health || (docker logs api && exit 1)
+          python -m pytest -q 06-cicd/test_api.py

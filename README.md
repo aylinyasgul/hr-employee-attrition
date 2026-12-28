@@ -11,6 +11,8 @@ This project builds an end-to-end MLOps pipeline that predicts each employee's a
 
 The system outputs a risk score (Low / Medium / High) and probability for each employee, enabling HR teams to intervene before resignations occur.
 
+![The app showing a medium-risk employee, the risk scale and what drives the estimate](docs/app-screenshot.png)
+
 **Live demo:** [Employee Attrition Predictor](https://hr-employee-attrition-sknzxufewncsd8hvprxemb.streamlit.app/) — enter an employee's details and get a
 risk tier and probability. Hosted on Streamlit Community Cloud, so it sleeps when idle; if you
 see a "Zzzz" screen, click **Yes, get this app back up!** and give it a minute to wake.
@@ -118,7 +120,7 @@ pytest -q 06-cicd/test_api.py
 ## Streamlit App
 
 An interactive web UI (`streamlit_app.py`) lets HR users score a single employee
-from a form and see the risk tier and probability. The app is **self-contained**:
+from a form and see the risk tier, the probability and which details drive it. The app is **self-contained**:
 it trains the XGBoost model at startup from the committed processed data and
 reuses the committed `StandardScaler`, so no separate model artifact or API is
 required.

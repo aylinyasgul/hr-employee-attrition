@@ -13,10 +13,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import altair as alt
 import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
+import xgboost as xgb
 import yaml
 from xgboost import XGBClassifier
 
@@ -152,22 +154,47 @@ def risk_tier(probability: float) -> str:
     return "Low"
 
 
-RISK_COLOR = {"Low": "#2e7d32", "Medium": "#f9a825", "High": "#c62828"}
+RISK_COLOR = {"Low": "#2F7D5B", "Medium": "#A86A0C", "High": "#B5383B"}
+RISK_ADVICE = {
+    "Low": "No action needed based on this profile.",
+    "Medium": "Worth watching. Check in on engagement and satisfaction.",
+    "High": "Worth a retention conversation about pay, workload and career path.",
+}
+
+# Several model columns can describe one input, so their effects are added together.
+FACTOR_NAMES = {
+    "WorkloadPayPressure": "OverTime",
+    "PromotionStagnationRatio": "YearsSinceLastPromotion",
+    "TenureBucket": "YearsAtCompany",
+    "AverageSatisfaction": "Average satisfaction",
+}
+
+
+def factor_of(column: str) -> str:
+    """The form field a model column comes from."""
+    for field in OHE_MAPS:
+        if column.startswith(f"{field}_"):
+            return field
+    return FACTOR_NAMES.get(column, column)
+
+
+def explain(features: pd.DataFrame) -> pd.Series:
+    """How much each input raises (+) or lowers (-) the score, in log-odds."""
+    contributions = MODEL.get_booster().predict(
+        xgb.DMatrix(features), pred_contribs=True
+    )[0][:-1]  # the last value is the model's baseline
+    return pd.Series(contributions, index=features.columns).groupby(factor_of).sum()
 
 
 # ---------------------------------------------------------------------------
-# UI
+# Page
 # ---------------------------------------------------------------------------
-st.set_page_config(
-    page_title="Employee Attrition Predictor",
-    page_icon="◆",
-    layout="wide",
-)
+st.set_page_config(page_title="Employee Attrition Predictor", page_icon="📋", layout="wide")
 
 # ---------------------------------------------------------------------------
 # Form state: defaults plus three worked examples
 #
-# The example profiles are not illustrative labels — each one was run through
+# The example profiles are not illustrative labels: each one was run through
 # this exact model and preprocessing pipeline, and the tier named in the button
 # is the tier the model actually returns for it.
 # ---------------------------------------------------------------------------
@@ -224,133 +251,187 @@ for _field, _value in DEFAULTS.items():
 
 
 def apply_preset(name: str) -> None:
-    """Load an example profile into the form and score it immediately."""
+    """Load an example profile into the form."""
     for field, value in PRESETS[name].items():
         st.session_state[f"f_{field}"] = value
-    st.session_state["autorun"] = True
 
 
-st.title("Employee Attrition Predictor")
-st.caption(
-    "IE University · MBD 2025 · Group 6 — predicts an employee's voluntary "
-    "attrition risk with an XGBoost model trained on the IBM HR Analytics dataset."
+LABELS = {
+    "Age": "Age", "BusinessTravel": "Business travel", "DailyRate": "Daily rate",
+    "Department": "Department", "DistanceFromHome": "Distance from home",
+    "Education": "Education level", "EducationField": "Education field",
+    "EnvironmentSatisfaction": "Satisfaction with environment", "Gender": "Gender",
+    "HourlyRate": "Hourly rate", "JobInvolvement": "Job involvement",
+    "JobLevel": "Job level", "JobRole": "Job role",
+    "JobSatisfaction": "Satisfaction with job", "MaritalStatus": "Marital status",
+    "MonthlyIncome": "Monthly income", "MonthlyRate": "Monthly rate",
+    "NumCompaniesWorked": "Previous employers", "OverTime": "Works overtime",
+    "PercentSalaryHike": "Last raise (%)", "PerformanceRating": "Performance rating",
+    "RelationshipSatisfaction": "Satisfaction with relationships",
+    "StockOptionLevel": "Stock option level", "TotalWorkingYears": "Total working years",
+    "TrainingTimesLastYear": "Trainings last year", "WorkLifeBalance": "Work-life balance",
+    "YearsAtCompany": "Years at company", "YearsInCurrentRole": "Years in current role",
+    "YearsSinceLastPromotion": "Years since promotion",
+    "YearsWithCurrManager": "Years with manager",
+}
+TRAVEL = {"Non-Travel": "None", "Travel_Rarely": "Rarely", "Travel_Frequently": "Frequently"}
+
+
+def show_value(factor: str, record: dict) -> str:
+    """A factor with the value that was entered, e.g. 'Works overtime: Yes'."""
+    if factor not in record:
+        return factor
+    value = TRAVEL.get(record[factor], record[factor])
+    return f"{LABELS[factor]}: {value:,}" if isinstance(value, int) else f"{LABELS[factor]}: {value}"
+
+
+st.html("""
+<style>
+.block-container { max-width: 1180px; padding-top: 3.5rem; }
+.verdict { font-size: 2.6rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; margin: 1.2rem 0 0; }
+.verdict-detail { font-size: 1.1rem; margin: .35rem 0 0; }
+.scale { position: relative; margin: 2.6rem 0 1.9rem; }
+.scale-track { display: flex; gap: 3px; height: 14px; }
+.scale-track span:first-child { border-radius: 7px 0 0 7px; }
+.scale-track span:last-child { border-radius: 0 7px 7px 0; }
+.scale-pin { position: absolute; top: -9px; width: 4px; height: 32px; margin-left: -2px;
+             border-radius: 2px; background: #1B2733; box-shadow: 0 0 0 3px #fff; }
+.scale-label { position: absolute; top: 24px; font-size: .85rem; color: #4A5866; }
+</style>
+""")
+
+
+def risk_scale(probability: float) -> str:
+    """The probability marked on a 0-100% strip split into the three tiers."""
+    low, high = THRESHOLD_LOW * 100, THRESHOLD_HIGH * 100
+    return f"""
+<div class="scale" role="img" aria-label="{probability:.1%} on a scale from 0 to 100%">
+  <div class="scale-track">
+    <span style="flex:{low};background:{RISK_COLOR['Low']}"></span>
+    <span style="flex:{high - low};background:{RISK_COLOR['Medium']}"></span>
+    <span style="flex:{100 - high};background:{RISK_COLOR['High']}"></span>
+  </div>
+  <div class="scale-pin" style="left:{min(max(probability * 100, 0.5), 99.5):.1f}%"></div>
+  <span class="scale-label" style="left:0">Low</span>
+  <span class="scale-label" style="left:{low}%">Medium {low:.0f}%+</span>
+  <span class="scale-label" style="left:{high}%">High {high:.0f}%+</span>
+</div>"""
+
+
+def factor_chart(effects: pd.Series, record: dict) -> alt.Chart:
+    top = effects.reindex(effects.abs().sort_values(ascending=False).index).head(7)
+    data = pd.DataFrame({
+        "factor": [show_value(f, record) for f in top.index],
+        "effect": top.to_numpy(),
+        "direction": np.where(top > 0, "Raises risk", "Lowers risk"),
+    })
+    return (
+        alt.Chart(data)
+        .mark_bar(size=16, cornerRadius=2)
+        .encode(
+            y=alt.Y("factor:N", sort=None, title=None,
+                    axis=alt.Axis(labelLimit=260, labelFontSize=14, labelColor="#1B2733", ticks=False,
+                                  domain=False, labelPadding=10)),
+            x=alt.X("effect:Q", title=None, axis=alt.Axis(labels=False, ticks=False,
+                    domain=False, grid=False)),
+            color=alt.Color("direction:N", title=None,
+                            scale=alt.Scale(domain=["Raises risk", "Lowers risk"],
+                                            range=[RISK_COLOR["High"], "#2C5282"]),
+                            legend=alt.Legend(orient="top", labelFontSize=14, labelColor="#1B2733")),
+            tooltip=[alt.Tooltip("factor:N", title="Input"),
+                     alt.Tooltip("direction:N", title="Effect")],
+        )
+        .properties(height=270)
+    )
+
+
+st.title("Will this employee leave?")
+st.markdown(
+    "An XGBoost model estimates the risk from 30 details about a person. "
+    "Load an example, then change any detail to see the estimate move."
 )
 
-with st.sidebar:
-    st.header("About")
-    st.markdown(
-        f"""
-- **Model:** XGBoost (v{MODEL_VERSION})
-- **Risk tiers:** Low `< {THRESHOLD_LOW:g}` · Medium `{THRESHOLD_LOW:g}–{THRESHOLD_HIGH:g}` · High `≥ {THRESHOLD_HIGH:g}`
-- **Engineered features:** PromotionStagnationRatio, WorkloadPayPressure, AverageSatisfaction, TenureBucket
+buttons = st.columns([1, 1, 1, 2])
+buttons[0].button("High-risk example", width="stretch", on_click=apply_preset, args=("high",),
+                  help="Junior sales rep, overtime, low pay, low satisfaction")
+buttons[1].button("Medium-risk example", width="stretch", on_click=apply_preset, args=("medium",),
+                  help="Four years in, with below-average pay and satisfaction")
+buttons[2].button("Low-risk example", width="stretch", on_click=apply_preset, args=("low",),
+                  help="Senior research director, long tenure, high satisfaction")
 
-Load an example profile to see a result straight away, or enter an employee's
-details and press **Predict**.
-        """
+result, inputs = st.columns([6, 5], gap="large")
+
+with inputs:
+    st.subheader("Employee details")
+    job, tenure, satisfaction, personal = st.tabs(
+        ["Job and pay", "Tenure", "Satisfaction", "Personal"]
     )
+
+    with job:
+        left, right = st.columns(2)
+        with left:
+            st.radio(LABELS["OverTime"], ["No", "Yes"], horizontal=True, key="f_OverTime")
+            st.number_input(LABELS["MonthlyIncome"], 1000, 25000, step=100, key="f_MonthlyIncome")
+            st.selectbox(LABELS["Department"],
+                         ["Sales", "Research & Development", "Human Resources"], key="f_Department")
+            st.slider(LABELS["JobLevel"], 1, 5, key="f_JobLevel")
+            st.slider(LABELS["PercentSalaryHike"], 0, 30, key="f_PercentSalaryHike")
+        with right:
+            st.selectbox(LABELS["BusinessTravel"], list(TRAVEL), format_func=TRAVEL.get,
+                         key="f_BusinessTravel")
+            st.selectbox(LABELS["JobRole"], OHE_MAPS["JobRole"], key="f_JobRole")
+            st.number_input(LABELS["DailyRate"], 0, 1500, step=10, key="f_DailyRate")
+            st.slider(LABELS["StockOptionLevel"], 0, 3, key="f_StockOptionLevel")
+            st.number_input(LABELS["HourlyRate"], 0, 120, step=1, key="f_HourlyRate")
+        st.number_input(LABELS["MonthlyRate"], 0, 30000, step=100, key="f_MonthlyRate")
+
+    with tenure:
+        st.slider(LABELS["YearsAtCompany"], 0, 40, key="f_YearsAtCompany")
+        st.slider(LABELS["YearsInCurrentRole"], 0, 20, key="f_YearsInCurrentRole")
+        st.slider(LABELS["YearsSinceLastPromotion"], 0, 15, key="f_YearsSinceLastPromotion")
+        st.slider(LABELS["YearsWithCurrManager"], 0, 20, key="f_YearsWithCurrManager")
+        st.slider(LABELS["TotalWorkingYears"], 0, 40, key="f_TotalWorkingYears")
+        st.slider(LABELS["NumCompaniesWorked"], 0, 10, key="f_NumCompaniesWorked")
+        st.slider(LABELS["TrainingTimesLastYear"], 0, 6, key="f_TrainingTimesLastYear")
+
+    with satisfaction:
+        st.caption("Each is rated from 1 (low) to 4 (high).")
+        for field in ("JobSatisfaction", "EnvironmentSatisfaction", "RelationshipSatisfaction",
+                      "WorkLifeBalance", "JobInvolvement", "PerformanceRating"):
+            st.slider(LABELS[field], 1, 4, key=f"f_{field}")
+
+    with personal:
+        st.slider(LABELS["Age"], 18, 65, key="f_Age")
+        st.slider(LABELS["DistanceFromHome"], 0, 30, key="f_DistanceFromHome")
+        st.selectbox(LABELS["MaritalStatus"], ["Single", "Married", "Divorced"],
+                     key="f_MaritalStatus")
+        st.selectbox(LABELS["Gender"], ["Male", "Female"], key="f_Gender")
+        st.selectbox(LABELS["EducationField"], OHE_MAPS["EducationField"], key="f_EducationField")
+        st.slider(LABELS["Education"], 1, 5, key="f_Education")
+
+record = {field: st.session_state[f"f_{field}"] for field in FIELDS}
+features = preprocess(record)
+probability = float(MODEL.predict_proba(features)[0, 1])
+tier = risk_tier(probability)
+
+with result:
+    st.html(f"""
+<p class="verdict" style="color:{RISK_COLOR[tier]}">{tier} risk, {probability:.1%}</p>
+<p class="verdict-detail">{RISK_ADVICE[tier]}</p>
+{risk_scale(probability)}""")
+
+    st.subheader("What drives this estimate")
+    st.altair_chart(factor_chart(explain(features), record), width="stretch")
+
     st.markdown(
-        "The model is deliberately reported with its real performance: test "
-        "recall is 0.36, so it misses most actual leavers. Treat it as a "
-        "cohort-level prioritisation signal, not a decision about a person."
+        "**Use with care.** On the test set the model finds only 36% of the people who "
+        "actually left. Use it to spot patterns across groups, not to make decisions about a person."
     )
-    st.markdown("[Source on GitHub →](https://github.com/aylinyasgul/hr-employee-attrition)")
 
-st.subheader("Try an example")
-st.caption("Each profile below is scored by the live model — the tier shown is the tier it returns.")
-e1, e2, e3 = st.columns(3)
-e1.button("High-risk profile", use_container_width=True,
-          on_click=apply_preset, args=("high",),
-          help="Young sales rep, overtime, low pay, first year, low satisfaction")
-e2.button("Medium-risk profile", use_container_width=True,
-          on_click=apply_preset, args=("medium",),
-          help="Mid-tenure employee with below-average pay and satisfaction")
-e3.button("Low-risk profile", use_container_width=True,
-          on_click=apply_preset, args=("low",),
-          help="Senior R&D director, long tenure, high pay and satisfaction")
-
-autorun = st.session_state.pop("autorun", False)
-
-st.subheader("Employee details")
-
-with st.form("employee_form"):
-    c1, c2, c3 = st.columns(3)
-
-    with c1:
-        st.markdown("**Demographics & role**")
-        st.slider("Age", 18, 65, key="f_Age")
-        st.selectbox("Gender", ["Male", "Female"], key="f_Gender")
-        st.selectbox("Marital status", ["Single", "Married", "Divorced"], key="f_MaritalStatus")
-        st.selectbox("Department",
-                     ["Sales", "Research & Development", "Human Resources"],
-                     key="f_Department")
-        st.selectbox("Job role", OHE_MAPS["JobRole"], key="f_JobRole")
-        st.slider("Job level", 1, 5, key="f_JobLevel")
-        st.slider("Education (1–5)", 1, 5, key="f_Education")
-        st.selectbox("Education field", OHE_MAPS["EducationField"], key="f_EducationField")
-        st.slider("Distance from home (km)", 0, 30, key="f_DistanceFromHome")
-
-    with c2:
-        st.markdown("**Work & compensation**")
-        st.selectbox("Business travel",
-                     ["Travel_Rarely", "Travel_Frequently", "Non-Travel"],
-                     key="f_BusinessTravel")
-        st.selectbox("Over time", ["No", "Yes"], key="f_OverTime")
-        st.number_input("Monthly income", 1000, 25000, step=100, key="f_MonthlyIncome")
-        st.number_input("Daily rate", 0, 1500, step=10, key="f_DailyRate")
-        st.number_input("Hourly rate", 0, 120, step=1, key="f_HourlyRate")
-        st.number_input("Monthly rate", 0, 30000, step=100, key="f_MonthlyRate")
-        st.slider("Percent salary hike", 0, 30, key="f_PercentSalaryHike")
-        st.slider("Stock option level", 0, 3, key="f_StockOptionLevel")
-        st.slider("Num companies worked", 0, 10, key="f_NumCompaniesWorked")
-
-    with c3:
-        st.markdown("**Tenure & satisfaction**")
-        st.slider("Total working years", 0, 40, key="f_TotalWorkingYears")
-        st.slider("Years at company", 0, 40, key="f_YearsAtCompany")
-        st.slider("Years in current role", 0, 20, key="f_YearsInCurrentRole")
-        st.slider("Years since last promotion", 0, 15, key="f_YearsSinceLastPromotion")
-        st.slider("Years with current manager", 0, 20, key="f_YearsWithCurrManager")
-        st.slider("Trainings last year", 0, 6, key="f_TrainingTimesLastYear")
-        st.slider("Job satisfaction (1–4)", 1, 4, key="f_JobSatisfaction")
-        st.slider("Environment satisfaction (1–4)", 1, 4, key="f_EnvironmentSatisfaction")
-        st.slider("Relationship satisfaction (1–4)", 1, 4, key="f_RelationshipSatisfaction")
-        st.slider("Job involvement (1–4)", 1, 4, key="f_JobInvolvement")
-        st.slider("Performance rating (1–4)", 1, 4, key="f_PerformanceRating")
-        st.slider("Work-life balance (1–4)", 1, 4, key="f_WorkLifeBalance")
-
-    submitted = st.form_submit_button("Predict attrition risk", use_container_width=True)
-
-if submitted or autorun:
-    record = {field: st.session_state[f"f_{field}"] for field in FIELDS}
-
-    features = preprocess(record)
-    probability = float(MODEL.predict_proba(features)[0, 1])
-    tier = risk_tier(probability)
-    color = RISK_COLOR[tier]
-
-    st.subheader("Result")
-    m1, m2 = st.columns([1, 2])
-    with m1:
-        st.markdown(
-            f"""
-<div style="border-radius:12px;padding:24px;background:{color};color:white;text-align:center">
-  <div style="font-size:0.9rem;opacity:0.9;">Attrition risk</div>
-  <div style="font-size:2.4rem;font-weight:700;">{tier}</div>
-  <div style="font-size:1.1rem;">{probability:.1%} probability</div>
-</div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with m2:
-        st.progress(min(probability, 1.0))
-        st.metric("Attrition probability", f"{probability:.1%}")
-        if tier == "High":
-            st.warning("High risk — consider a retention conversation and review "
-                       "compensation, workload, and growth path.")
-        elif tier == "Medium":
-            st.info("Medium risk — monitor engagement and satisfaction signals.")
-        else:
-            st.success("Low risk — no immediate action indicated.")
-
-    with st.expander("Model input (post-preprocessing)"):
-        st.dataframe(features.T.rename(columns={0: "value"}))
+st.divider()
+with st.expander("The 53 values the model receives"):
+    st.dataframe(features.T.rename(columns={0: "Scaled value"}))
+st.caption(
+    f"Group project at IE University, trained on IBM's synthetic HR dataset. Model version {MODEL_VERSION}. "
+    "[Code and method on GitHub](https://github.com/aylinyasgul/hr-employee-attrition)"
+)

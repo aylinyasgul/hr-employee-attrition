@@ -1,6 +1,18 @@
+[server]
+enableStaticServing = true
+
 [theme]
-primaryColor = "#1f4e79"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f2f4f7"
-textColor = "#1a1d21"
-font = "sans serif"
+primaryColor = "#2C5282"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF2F6"
+textColor = "#1B2733"
+linkColor = "#2C5282"
+borderColor = "#D5DDE5"
+baseRadius = "6px"
+font = "Hanken Grotesk, sans-serif"
+
+[[theme.fontFaces]]
+family = "Hanken Grotesk"
+url = "app/static/hanken-grotesk-latin-wght-normal.woff2"
+weight = "100 900"
+style = "normal"

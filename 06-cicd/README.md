@@ -12,7 +12,7 @@ Every push to `main` triggers:
 3. **Build** — builds Docker image with model baked in
 4. **Test** — starts container, runs `pytest test_api.py` (3 tests)
 5. **Push** — pushes image to GitHub Container Registry (GHCR) with `:latest` and commit SHA tags
-6. **Deploy** — Render pulls the new image (manual redeploy trigger)
+6. **Deploy** — Render rebuilds the API from the `Dockerfile` in the repo root
 
 ---
 
@@ -75,14 +75,10 @@ You should see the CI/CD Pipeline running automatically.
 ### 5. Deploy on Render
 
 1. Go to [render.com](https://render.com) and sign up / log in
-2. Click **New → Web Service**
-3. Choose **Deploy an existing image from a registry**
-4. Image URL: `ghcr.io/<your-username>/<repo-name>:latest`
-5. Set **Port** to `9696`
-6. Click **Deploy**
+2. Click **New → Blueprint** and choose this repository
+3. Render reads `render.yaml`, builds the root `Dockerfile` and deploys the API
 
-After the first CI run pushes the image to GHCR, Render will pull and deploy it.
-For subsequent updates, click **Manual Deploy** on Render after each CI run.
+Later pushes to `main` redeploy automatically. No registry credentials are needed.
 
 ---
 
